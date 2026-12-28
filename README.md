@@ -64,7 +64,80 @@ See `.env.example` for all settings. Important values are `CHUNK_SIZE`, `CHUNK_O
 
 ## Evaluation
 
-Edit `data/evaluation/dataset.json` with manually verified questions, expected answers, and expected sources. The evaluation modules provide deterministic token recall, source-hit, and graph entity precision/recall primitives. Results can be saved under `data/evaluation/results/` as JSON. No evaluation number is fabricated when no run exists.
+The evaluation package runs RAGAs and DeepEval against the existing Graph RAG
+workflow without changing its retrieval architecture. Install their dependencies
+with `pip install -r requirements.txt`. Evaluation uses the configured
+`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_MODEL`, and
+`EMBEDDING_MODEL`; no evaluation key is hardcoded or required in `.env`.
+
+Add manually verified samples to `data/evaluation/dataset.json` (JSON array) or
+a `.jsonl` file. Each row requires a `question`; optional fields include
+`answer`, `contexts`, `reference_answer`, `reference_contexts`,
+`expected_entities`, `expected_relationships`, `query_type`, and `metadata`.
+Legacy `expected_answer` is accepted as an alias for `reference_answer`.
+Ground-truth fields are never inferred. Metrics requiring absent references or
+evidence are marked `skipped`, not assigned a fabricated score.
+
+Example sample:
+
+```json
+{
+  "question": "How are the two projects connected?",
+  "reference_answer": "Project A funded Project B.",
+  "reference_contexts": ["Project A funded Project B in 2024."],
+  "expected_entities": ["Project A", "Project B"],
+  "expected_relationships": [
+    {"subject": "Project A", "predicate": "FUNDED", "object": "Project B"}
+  ],
+  "query_type": "multi_hop",
+  "metadata": {"split": "validation"}
+}
+```
+
+Run either evaluator independently, or both using the same Graph RAG outputs:
+
+```powershell
+python -m evaluation.run_evaluation --backend ragas
+python -m evaluation.run_evaluation --backend deepeval
+python -m evaluation.run_evaluation --backend both
+```
+
+Use `--dataset path\to\dataset.jsonl`, `--output-dir path\to\results`, and
+`--max-concurrency 2` to select inputs, report location, and API concurrency.
+Reports are timestamped JSON and CSV files under
+`data/evaluation/results/`; existing datasets and reports are not overwritten.
+
+RAGAs evaluates context precision, context recall, context entity recall,
+faithfulness, answer relevancy, answer correctness, and noise sensitivity.
+Reference-dependent metrics are skipped without the required reference;
+context-dependent metrics are skipped when retrieval returns no evidence.
+DeepEval independently evaluates faithfulness, answer relevancy, contextual
+relevancy, contextual precision/recall, and hallucination with the existing
+OpenRouter-backed chat model as its judge.
+
+Graph metrics score retrieved entity and relationship precision/recall only
+when their corresponding expected values are supplied. Evidence coverage
+requires `reference_contexts`; multi-hop judge scoring requires
+`query_type: "multi_hop"`, a `reference_answer`, `expected_relationships`, and
+explicit intermediate path nodes. The current Neo4j retriever returns path
+relationship labels and endpoints, but not intermediate nodes, so multi-hop
+judge scores are skipped until that data is available.
+Graph-context relevancy uses RAGAs ContextRelevance and DeepEval's contextual
+relevancy judge on graph evidence alone. Answer groundedness is reported as
+each evaluator's faithfulness result, not combined into a separate score.
+Reports keep metric families separate and compare only common RAGAs/DeepEval
+constructs.
+
+The evaluators and graph metrics can also be imported independently for
+precomputed outputs. For example:
+
+```python
+import asyncio
+
+from evaluation.deepeval_evaluator import DeepEvalEvaluator
+
+results = asyncio.run(DeepEvalEvaluator().evaluate_async(samples))
+```
 
 ## Tests
 
@@ -73,6 +146,9 @@ pytest -q
 ```
 
 The unit suite does not require a live Neo4j instance or API call. Live integration checks should be run separately after configuring `.env`.
+
+Run the isolated evaluation tests with
+`python -m pytest evaluation\tests -q`; external judge calls are mocked.
 
 ## Troubleshooting
 
